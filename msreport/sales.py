@@ -246,7 +246,9 @@ def build_debts(raw: dict, cfg: dict, today: datetime) -> dict | None:
             "age_text": "" if since else "старше года",
             "last_pay": pa[0][0] if pa else None, "last_pay_sum": pa[0][1] if pa else None,
             "no_pay_days": (today - pa[0][0]).days if pa else None,
-            "last_ship": sh[0][0] if sh else None, "no_ship_days": (today - sh[0][0]).days if sh else None,
+            "last_ship": sh[0][0] if sh else None,
+            "last_ship_sum": sum(v for d, v in sh if d.date() == sh[0][0].date()) if sh else None,  # все отгрузки за день последней отгрузки
+            "no_ship_days": (today - sh[0][0]).days if sh else None,
             "ship90": d90(sh), "pay90": d90(pa),
             "flag": ("нет платежей за год" if not pa else "не платит больше 60 дней" if (today - pa[0][0]).days > 60
                      else "не платит больше 30 дней" if (today - pa[0][0]).days > 30 else ""),
@@ -272,7 +274,7 @@ def write_debts(wb, debts: dict) -> None:
             ("Долг тянется с", "since", 12, D), (BUCKETS[0], "b0", 13, M), (BUCKETS[1], "b1", 13, M),
             (BUCKETS[2], "b2", 13, M), (BUCKETS[3], "b3", 13, M), ("Последний платёж", "last_pay", 12, D),
             ("Сумма последнего платежа", "last_pay_sum", 13, M), ("Дней без платежей", "no_pay_days", 10, "0"),
-            ("Последняя отгрузка", "last_ship", 12, D), ("Дней без отгрузок", "no_ship_days", 10, "0"),
+            ("Последняя отгрузка", "last_ship", 12, D), ("Сумма последней отгрузки", "last_ship_sum", 14, M), ("Дней без отгрузок", "no_ship_days", 10, "0"),
             ("Отгружено за 90 дн", "ship90", 14, M), ("Оплачено за 90 дн", "pay90", 14, M)]
     red = PatternFill("solid", fgColor="F8CBAD")
     for pos, (title, data) in enumerate((("Дебиторка", debts["rows"]), ("Прочие долги", debts["other"])), 1):
@@ -355,6 +357,7 @@ DEBT_HELP = [
     ("0–30 / 31–60 / 61–90 / старше 90", "Какая часть долга приходится на отгрузки такого возраста."),
     ("Внимание", "«Не платит больше 30/60 дней» — столько прошло с последнего платежа. «Нет платежей за год» — ни одного входящего платежа за 12 месяцев."),
     ("Дней без платежей", "Сколько дней прошло с последнего входящего платежа клиента."),
+    ("Сумма последней отгрузки", "Сумма всех отгрузок клиенту за день последней отгрузки, по ценам документа."),
     ("Отгружено / оплачено за 90 дн", "Если отгружено заметно больше, чем оплачено, долг растёт."),
 ]
 
@@ -368,7 +371,8 @@ def debts_html(debts: dict) -> str:
                   f'<td align="right">{n(g["b2"] + g["b3"])}</td></tr>' for g in debts["by_group"])
     top = "".join(f'<tr><td>{r["name"]}</td><td>{r["group"]}</td><td align="right">{n(r["debt"])}</td>'
                   f'<td align="right">{n(r["age"]) if r["age"] is not None else r["age_text"]}</td>'
-                  f'<td align="right">{d(r["last_pay"])}</td><td align="right">{n(r["no_pay_days"])}</td></tr>'
+                  f'<td align="right">{d(r["last_pay"])}</td><td align="right">{n(r["no_pay_days"])}</td>'
+                  f'<td align="right">{d(r["last_ship"])}</td><td align="right">{n(r.get("last_ship_sum"))}</td></tr>'
                   for r in debts["rows"][:10])
     return (f'<h3>Дебиторка: клиенты должны {n(debts["total"])}</h3>'
             f'<p>Должников: {debts["n"]}. Из долга старше 60 дней: {n(debts["old"])}. '
@@ -378,7 +382,7 @@ def debts_html(debts: dict) -> str:
                f'{n(debts["other_total"])} — они на листе «Прочие долги» файла «Дебиторка» и в эту сумму не входят.</p>' if debts["other_total"] else "") +
             f'<p><b>Топ-10 должников</b></p>'
             f'{tb}{th}<th align="left">Клиент</th><th>Группа</th><th>Долг</th><th>Возраст долга, дней</th>'
-            f'<th>Последний платёж</th><th>Дней без платежей</th></tr>{top}</table>')
+            f'<th>Последний платёж</th><th>Дней без платежей</th><th>Последняя отгрузка</th><th>Сумма последней отгрузки</th></tr>{top}</table>')
 
 
 def _pct(a, b):
