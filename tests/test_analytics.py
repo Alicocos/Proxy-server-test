@@ -7,6 +7,8 @@ from msreport import demo, excel, manual
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
+# тесты считают на фиксированных параметрах закупа, чтобы не ломаться при смене настроек в config.toml
+CFG["purchase"].update(lead_time_days=45, safety_days=14, order_cycle_days=30)
 TODAY = datetime(2026, 11, 12, 10, 0, 0)
 H = "https://api.moysklad.ru/api/remap/1.2/entity"
 PID = "11111111-1111-1111-1111-111111111111"
