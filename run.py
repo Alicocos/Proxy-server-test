@@ -89,6 +89,7 @@ def main() -> int:
     ap.add_argument("--sc-raw", help="выгрузка Строи сити (файл --save-raw второго аккаунта) для блока «Строй Сити» в листе по менеджерам")
     ap.add_argument("--raw", help="взять выгрузку из файла, сохранённого --save-raw, вместо обращения к МойСклад")
     ap.add_argument("--html", help="сохранить текст письма (HTML) в этот файл")
+    ap.add_argument("--sc", help="снимок Строи сити (scripts/sc_snapshot.py): его продажи клиентам и остаток учитываются в закупе и заморозке")
     ap.add_argument("--email", help="отправить отчёт на эти адреса (через запятую); можно задать MAIL_TO")
     ap.add_argument("--sender", help="адрес отправителя, подтверждённый в Brevo; можно задать MAIL_FROM")
     args = ap.parse_args()
@@ -122,6 +123,10 @@ def main() -> int:
                 Path(args.save_raw).write_bytes(pickle.dumps({"raw": raw, "today": today}))
         logistics = manual.read_logistics(ROOT / cfg["files"]["logistics"])
 
+    from msreport import stroycity
+    raw["sc"], raw["sc_note"] = stroycity.load(args.sc, today) if not args.demo else (None, "")
+    if raw["sc_note"]:
+        print(raw["sc_note"])
     rep = analytics.build_report(raw, logistics, cfg, today)
     name = f"Отчет_закуп_логистика_{today:%Y-%m-%d_%H%M}{'_ДЕМО' if args.demo else ''}.xlsx"
     out = Path(args.out) if args.out else ROOT / cfg["files"]["reports_dir"] / name

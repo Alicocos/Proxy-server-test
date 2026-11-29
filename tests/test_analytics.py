@@ -374,3 +374,25 @@ def test_stages_control_purchase(tmp_path):
     assert wb.sheetnames[1] == "Контрольная закупка"
     head = [c.value for c in wb["Контрольная закупка"][1]]
     assert "На границе" in head and "Дозаказать, шт" in head
+
+
+def test_stroycity_demand_and_stock(tmp_path):
+    import json
+    from msreport import stroycity
+    from msreport.match import key
+    r = raw(stock=280, q30=30, q90=90)  # без Строи сити — излишек (280 дней)
+    assert a.build_products(r, CFG)[0]["status"] == a.OVER
+    snap = {"org": "ART DEC", "at": TODAY.strftime("%Y-%m-%d %H:%M:%S"),
+            "items": [{"k": list(key("Товар", "прочее")), "names": ["Товар СС"], "stock": 20.0, "q30": 60.0, "q90": 180.0}]}
+    f = tmp_path / "sc.json"
+    f.write_text(json.dumps(snap, ensure_ascii=False))
+    r["sc"], note = stroycity.load(str(f), TODAY)
+    assert r["sc"] and "Учтён" in note
+    p = a.build_products(r, CFG)[0]
+    # спрос 1 + 2 = 3 шт/день, запас 280 + 20 = 300 → 100 дней: уже не излишек, но и не заказ
+    assert (p["q90"], p["sc_stock"], p["total_stock"], p["stock"]) == (270, 20, 300, 280)
+    assert p["status"] == a.OK and p["frozen"] == 0 and round(p["cover"]) == 100
+    f.write_text(json.dumps(dict(snap, at="2020-01-01 00:00:00")))
+    s2, note2 = stroycity.load(str(f), TODAY)
+    assert s2 is None and "устарел" in note2
+    assert stroycity.load(None, TODAY)[0] is None

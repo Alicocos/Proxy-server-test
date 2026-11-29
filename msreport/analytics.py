@@ -165,42 +165,52 @@ def build_products(raw: dict, cfg: dict, ordered: dict | None = None) -> list[di
                                "cost": s["cogs"] / s["qty"] if s["qty"] > 0 else 0,
                                "sale_price": 0, "stock_days": None})
 
+    # Строи сити: его продажи клиентам — тоже спрос на товар базы, его остаток — тоже наш запас
+    from .stroycity import assign
+    sc = assign(items, s90, raw["sc"]) if raw.get("sc") else {}
     out = []
     for pid, it in items.items():
-        q30 = max(s30.get(pid, {}).get("qty", 0), 0)
-        q90 = max(s90.get(pid, {}).get("qty", 0), 0)
+        q30b = max(s30.get(pid, {}).get("qty", 0), 0)
+        q90b = max(s90.get(pid, {}).get("qty", 0), 0)
+        x = sc.get(pid) or {}
+        sc_st, sc30, sc90 = max(x.get("stock", 0), 0), max(x.get("q30", 0), 0), max(x.get("q90", 0), 0)
+        q30, q90 = q30b + sc30, q90b + sc90
         daily = 0.5 * q30 / 30 + 0.5 * q90 / 90
+        daily_base = 0.5 * q30b / 30 + 0.5 * q90b / 90
         stock, transit, cost = max(it["stock"], 0), max(it["transit"], 0), it["cost"]
-        if stock <= 0 and transit <= 0 and daily == 0:
+        total = stock + sc_st  # общий запас: база + Строи сити
+        if total <= 0 and transit <= 0 and daily == 0:
             continue
         rec, frozen = 0, 0.0
         if daily == 0:
-            if stock > 0:
+            if total > 0:
                 sd = it["stock_days"]
                 status = NEW if sd is not None and sd < p["new_arrival_days"] else DEAD
-                frozen = stock * cost if status == DEAD else 0.0
+                frozen = total * cost if status == DEAD else 0.0
             else:
                 status = TRANSIT
         else:
-            rec = max(0, math.ceil(daily * target - stock - transit))
-            if (stock + transit) / daily < lead:
+            rec = max(0, math.ceil(daily * target - total - transit))
+            if (total + transit) / daily < lead:
                 status = URGENT
             elif rec > 0:
                 status = ORDER
-            elif stock / daily > p["overstock_days"]:
+            elif total / daily > p["overstock_days"]:
                 status = OVER
-                frozen = (stock - daily * p["overstock_days"]) * cost
+                frozen = (total - daily * p["overstock_days"]) * cost
             else:
                 status = OK
         it.update({
-            "q30": q30, "q90": q90, "daily": daily,
+            "q30": q30, "q90": q90, "daily": daily, "daily_base": daily_base, "q90_base": q90b,
+            "sc_stock": sc_st, "sc_q30": sc30, "sc_q90": sc90, "sc_names": ", ".join(dict.fromkeys(x.get("names", []))) if x else "",
+            "total_stock": total,
             "baz30": b30.get(pid, {}).get("qty", 0), "baz90": b90.get(pid, {}).get("qty", 0),
             "baz_sum90": b90.get(pid, {}).get("rev", 0.0),
             "baz_share": (lambda b: b / (q90 + b) if q90 + b > 0 else None)(max(b90.get(pid, {}).get("qty", 0), 0)),  # доля базара в отгрузках товара
             "rev90": s90.get(pid, {}).get("rev", 0.0), "profit90": s90.get(pid, {}).get("profit", 0.0),
             "cogs90": s90.get(pid, {}).get("cogs", 0.0),
-            "cover": stock / daily if daily else None,
-            "cover_transit": (stock + transit) / daily if daily else None,
+            "cover": total / daily if daily else None,
+            "cover_transit": (total + transit) / daily if daily else None,
             "stock_value": stock * cost, "transit_value": transit * cost,
             "rec": rec, "rec_value": rec * cost, "status": status, "frozen": frozen, "abc": "",
         })
@@ -411,9 +421,10 @@ def build_stockout(products: list[dict], raw: dict, cfg: dict, today: datetime) 
     for p in products:
         if not p["daily"]:
             continue
-        price = p["rev90"] / p["q90"] if p["q90"] else p.get("sale_price") or 0
+        qb = p.get("q90_base", p["q90"])
+        price = p["rev90"] / qb if qb else p.get("sale_price") or 0
         ls = _dt(last.get(p["id"]))
-        row = {**p, "last_sale": ls, "lost_day": p["daily"] * price, "days_out": None, "lost_total": None}
+        row = {**p, "last_sale": ls, "lost_day": p.get("daily_base", p["daily"]) * price, "days_out": None, "lost_total": None}
         if p["stock"] <= 0:
             row["so_status"] = "Нет в наличии"
             if ls:
@@ -447,6 +458,7 @@ def build_report(raw: dict, logistics_rows: list[dict], cfg: dict, today: dateti
     cogs90 = sum(p["cogs90"] for p in products)
     rev90 = sum(p["rev90"] for p in products)
     frozen = sum(p["frozen"] for p in products)
+    sc_value = sum(p.get("sc_stock", 0) * p["cost"] for p in products)  # остаток Строи сити по себестоимости базы
     active = [r for r in logistics if r["status"] != "Прибыл"]
     unpaid = defaultdict(float)
     for r in logistics:
@@ -461,7 +473,8 @@ def build_report(raw: dict, logistics_rows: list[dict], cfg: dict, today: dateti
         "stock_value": stock_value,
         "sku_in_stock": sum(1 for p in products if p["stock"] > 0),
         "turnover_days": stock_value / (cogs90 / 90) if cogs90 > 0 else None,
-        "frozen": frozen, "frozen_share": frozen / stock_value if stock_value else 0,
+        "frozen": frozen, "frozen_share": frozen / (stock_value + sc_value) if stock_value + sc_value else 0,
+        "sc_value": sc_value, "sc_note": raw.get("sc_note", ""), "sc_on": bool(raw.get("sc")),
         "dead_value": sum(p["frozen"] for p in products if p["status"] == DEAD),
         "dead_sku": sum(1 for p in products if p["status"] == DEAD),
         "over_value": sum(p["frozen"] for p in products if p["status"] == OVER),

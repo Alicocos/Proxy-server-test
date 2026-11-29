@@ -29,7 +29,8 @@ def summary_html(rep: dict, sales: dict | None = None, debts: dict | None = None
                 f'<tr style="background:#1F4E78;color:#fff">{h}</tr>{b}</table>')
     kpi = [
         ("Запас на складах", _fmt(k["stock_value"])),
-        ("Заморожено в товаре", f"{_fmt(k['frozen'])} ({_fmt(k['frozen_share'], True)})"),
+        *([("Остаток Строи сити (по себестоимости базы)", _fmt(k["sc_value"]))] if k.get("sc_on") else []),
+        ("Заморожено в товаре" + (" (база + Строи сити)" if k.get("sc_on") else ""), f"{_fmt(k['frozen'])} ({_fmt(k['frozen_share'], True)})"),
         ("Срочно заказать, позиций", _fmt(k["urgent_sku"])),
         ("Рекомендовано к заказу", _fmt(k["rec_value"])),
         ("Товар в пути", _fmt(k["transit_value"])),
@@ -40,6 +41,9 @@ def summary_html(rep: dict, sales: dict | None = None, debts: dict | None = None
         ("Отгружено на базар за 90 дней", f"{_fmt(k['baz_sum'])} ({_fmt(k['baz_share'], True)} отгрузок)"),
     ]
     head = "".join(f"<tr><td>{x}</td><td align=\"right\"><b>{v}</b></td></tr>" for x, v in kpi)
+    if k.get("sc_note"):
+        color = "#777" if k.get("sc_on") else "#C00000"
+        head += f'<tr><td colspan="2" style="color:{color};font-size:12px">{k["sc_note"]}</td></tr>'
     urgent = sorted((p for p in rep["products"] if p["status"] == a.URGENT), key=lambda p: -p["rec_value"])[:15]
     frozen = sorted((p for p in rep["products"] if p["frozen"] > 0), key=lambda p: -p["frozen"])[:10]
     stale = [s for s in rep["suppliers"] if s["flag"] and (s["deposit"] or 0) >= 100000]
