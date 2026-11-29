@@ -196,7 +196,7 @@ def build_products(raw: dict, cfg: dict, ordered: dict | None = None) -> list[di
             "q30": q30, "q90": q90, "daily": daily,
             "baz30": b30.get(pid, {}).get("qty", 0), "baz90": b90.get(pid, {}).get("qty", 0),
             "baz_sum90": b90.get(pid, {}).get("rev", 0.0),
-            "baz_share": min(1.0, max(0.0, b90.get(pid, {}).get("qty", 0) / q90)) if q90 else None,
+            "baz_share": (lambda b: b / (q90 + b) if q90 + b > 0 else None)(max(b90.get(pid, {}).get("qty", 0), 0)),  # доля базара в отгрузках товара
             "rev90": s90.get(pid, {}).get("rev", 0.0), "profit90": s90.get(pid, {}).get("profit", 0.0),
             "cogs90": s90.get(pid, {}).get("cogs", 0.0),
             "cover": stock / daily if daily else None,
@@ -481,7 +481,7 @@ def build_report(raw: dict, logistics_rows: list[dict], cfg: dict, today: dateti
         "logi3": sum(m["logistics"] for m in last3),
         "logi3_share": (sum(m["logistics"] for m in last3) / sum(m["received"] for m in last3)
                         if sum(m["received"] for m in last3) else None),
-        "baz_sum": baz_sum, "baz_share": baz_sum / rev90 if rev90 else None,
+        "baz_sum": baz_sum, "baz_share": baz_sum / (rev90 + baz_sum) if rev90 + baz_sum else None,  # rev90 — только клиенты
         "baz_in": _money(raw.get("bazaar_in90")),
         "baz_balance": sum(_money(raw["balances"].get(i)) for i in baz_ids) if has_bal else None,
         "baz_sku": sum(1 for p in products if p["baz90"] > 0),

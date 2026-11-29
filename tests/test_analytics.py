@@ -71,6 +71,13 @@ def test_money():
     assert (nov["paid"], nov["logistics"]) == (3000, 50)
 
 
+def test_minus_profit_rows():
+    from msreport.fetch import _minus
+    a = lambda q, s: {"assortment": {"meta": {"href": f"{H}/product/{PID}"}}, "sellQuantity": q, "sellSum": s}  # noqa: E731
+    r = _minus([a(10, 1000)], [a(4, 300)])[0]
+    assert (r["sellQuantity"], r["sellSum"]) == (6, 700)
+
+
 def test_sales_from_docs_and_excluded_store():
     from msreport.fetch import sales_from_docs
     assort = {"meta": {"href": f"{H}/product/{PID}", "type": "product"}, "name": "Товар"}
@@ -205,7 +212,8 @@ def test_sales_by_groups(tmp_path):
     assert (s["periods"]["today"]["net"], s["periods"]["yesterday"]["net"], s["periods"]["mtd"]["net"]) == (800, 500, 1300)
     assert (s["periods"]["mtd"]["n"], s["periods"]["mtd"]["clients"], s["total"]) == (2, 1, 0)
     assert (o["periods"]["mtd"]["net"], o["periods"]["prev_mtd"]["net"], o["total"]) == (300, 700, 9700)
-    assert rep["G"]["Прочие"]["periods"]["mtd"]["net"] == 10 and "Прочие" in rep["groups"]
+    # отгрузка «сотруднику» (не клиенту) продажей не считается
+    assert rep["G"]["Прочие"]["periods"]["mtd"]["net"] == 0 and "Прочие" not in rep["groups"]
     assert "Данияр клиенты" in rep["groups"] and rep["G"]["Данияр клиенты"]["clients"] == 0
     html = sales.html_section(rep)
     assert "Сержан клиенты" in html and "-57%" in html  # 300 к 700 у общих клиентов

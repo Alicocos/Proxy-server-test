@@ -53,7 +53,7 @@ def build_yoy(raw: dict, cfg: dict, today: datetime) -> dict:
             if d.get("applicable") is False:
                 continue
             m = UUID.search((d.get("agent") or {}).get("meta", {}).get("href", ""))
-            if not m or m.group(0) in skip:
+            if not m or m.group(0) in skip or group(m.group(0)) == OTHER:  # продажа — только клиентам из групп
                 continue
             first_doc = min(first_doc or d["moment"], d["moment"])
             ym, day = d["moment"][:7], int(d["moment"][8:10])
@@ -140,7 +140,7 @@ def build_sales(raw: dict, cfg: dict, today: datetime) -> dict:
             m = UUID.search((d.get("agent") or {}).get("meta", {}).get("href", ""))
             when = datetime.strptime(d["moment"][:19], "%Y-%m-%d %H:%M:%S")
             ym = d["moment"][:7]
-            if not m or ym not in months or m.group(0) in skip:
+            if not m or ym not in months or m.group(0) in skip or group(m.group(0)) == OTHER:  # только клиенты из групп
                 continue
             aid, v = m.group(0), (d.get("sum") or 0) / 100
             c = cl[aid]

@@ -53,6 +53,18 @@ def sales_from_docs(demands, returns, costs, since: str, store_id=None, agent_id
     return list(out.values())
 
 
+def _minus(rows: list[dict], sub: list[dict]) -> list[dict]:
+    """Строки отчёта «Прибыльность» за вычетом других строк по тем же товарам (например, отгрузок на базар)."""
+    keys = ("sellQuantity", "sellSum", "sellCostSum", "returnQuantity", "returnSum", "returnCostSum", "profit")
+    out = {_id(r.get("assortment")): {**r} for r in rows}
+    for r in sub:
+        o = out.get(_id(r.get("assortment")))
+        if o:
+            for k in keys:
+                o[k] = (o.get(k) or 0) - (r.get(k) or 0)
+    return list(out.values())
+
+
 def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
     t_to = today.strftime(FMT)
     t30 = (today - timedelta(days=30)).strftime(FMT)
@@ -67,6 +79,10 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
     bazaar = [c for c in counterparties
               if any(w.lower() in c["name"].lower() for w in cfg["bazaar"]["agents"])]
     bazaar_ids = {c["id"] for c in bazaar}
+    # продажа — только отгрузка клиенту: контрагенту с тегом одной из групп [sales] groups.
+    # Отгрузки на базар, сотрудникам, «основным средствам» и т.п. продажей не считаются.
+    client_tags = {g["tag"].lower() for g in cfg["sales"]["groups"]}
+    client_ids = {c["id"] for c in counterparties if client_tags & {t.lower() for t in c["tags"]}}
     try:
         balances = {_id(r.get("counterparty")): r.get("balance") or 0 for r in ms.rows("report/counterparty")}
     except ApiError as e:
@@ -82,11 +98,11 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
     try:
         prof = lambda since, flt=None: ms.rows("report/profit/byvariant", {  # noqa: E731
             "momentFrom": since, "momentTo": t_to, **({"filter": flt} if flt else {})})
-        sales30, sales90 = prof(t30), prof(t90)
-        by_store = {st["id"]: prof(t90, f"store={st['meta']['href']}") for st in stores}
         baz30 = [r for c in bazaar for r in prof(t30, f"counterparty={c['meta']['href']}")]
         baz90 = [r for c in bazaar for r in prof(t90, f"counterparty={c['meta']['href']}")]
-        source = "отчёт «Прибыльность»"
+        sales30, sales90 = _minus(prof(t30), baz30), _minus(prof(t90), baz90)
+        by_store = {st["id"]: prof(t90, f"store={st['meta']['href']}") for st in stores}
+        source = "отчёт «Прибыльность» минус отгрузки на базар"
     except ApiError as e:
         if e.status != 403:
             raise
@@ -94,14 +110,16 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
         costs = {_id(r): r.get("price") or 0 for r in stock_all}
         docs = [_docs_with_positions(ms, "demand", t90) + _docs_with_positions(ms, "retaildemand", t90),
                 _docs_with_positions(ms, "salesreturn", t90) + _docs_with_positions(ms, "retailsalesreturn", t90)]
-        sales30 = sales_from_docs(*docs, costs, t30)
-        sales90 = sales_from_docs(*docs, costs, t90)
-        by_store = {st["id"]: sales_from_docs(*docs, costs, t90, st["id"]) for st in stores}
+        sales30 = sales_from_docs(*docs, costs, t30, agent_ids=client_ids)
+        sales90 = sales_from_docs(*docs, costs, t90, agent_ids=client_ids)
+        by_store = {st["id"]: sales_from_docs(*docs, costs, t90, st["id"], agent_ids=client_ids) for st in stores}
         baz30 = sales_from_docs(*docs, costs, t30, agent_ids=bazaar_ids)
         baz90 = sales_from_docs(*docs, costs, t90, agent_ids=bazaar_ids)
-        source = "отгрузки и возвраты (себестоимость — текущая из остатков)"
+        source = "отгрузки и возвраты клиентов (себестоимость — текущая из остатков)"
         last_sale = {}
         for d in docs[0]:
+            if _id(d.get("agent")) not in client_ids:
+                continue
             for p in (d.get("positions") or {}).get("rows", []):
                 pid = _id(p.get("assortment"))
                 if pid and d["moment"] > last_sale.get(pid, ""):
