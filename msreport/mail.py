@@ -57,7 +57,14 @@ def summary_html(rep: dict, sales: dict | None = None, debts: dict | None = None
               [[p["name"], f"{p['last_sale']:%d.%m.%Y}" if p["last_sale"] else "—", _fmt(p["days_out"]),
                 _fmt(p["lost_day"]), _fmt(p["transit"]) if p["transit"] else "—"]
                for p in [r for r in rep.get("stockout", []) if r["so_status"] == "Нет в наличии"][:15]]),
-        f"<p>Ещё {k['so_low']} позиций кончатся меньше чем через {k['so_days']} дней — лист «Стокаут» в файле.</p>",
+        f"<h3>Скоро кончится: {k['so_low']} позиций, запаса меньше чем на {k['so_days']} дней</h3>",
+        table(["Товар", "Остаток база", "Остаток Строи сити", "Хватит, дней", "Продано за 30 дней", "В пути, шт"],
+              [[p["name"], _fmt(p["stock"]), _fmt(p.get("sc_stock")), f"{p['cover']:.0f}" if p["cover"] is not None else "—",
+                _fmt(p["q30"]), _fmt(p["transit"]) if p["transit"] else "—"]
+               for p in sorted((r for r in rep.get("stockout", []) if r["so_status"] == "Скоро кончится"),
+                               key=lambda r: (r["cover"] if r["cover"] is not None else 0, -r["daily"]))[:25]]),
+        "<p style='color:#777;font-size:12px'>Сначала то, что кончится раньше всего. Остаток и продажи — база + Строи сити. "
+        "Полный список — лист «Стокаут» в файле.</p>",
         "<h3>Товар в пути по этапам</h3>",
         table(["Этап", "Заказов", "Штук", "Сумма по цене заказа"],
               [[st["stage"], st["orders"], _fmt(st["qty"]), _fmt(st["sum"])] for st in rep.get("stages", [])]),
