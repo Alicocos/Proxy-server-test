@@ -211,6 +211,7 @@ def rep_goods(raw: dict, periods: dict, ok, rep_of, rep_names: list[str]) -> dic
         if m:
             f = r.get("folder") or {}
             folders[m.group(0)] = "/".join(x for x in (f.get("pathName"), f.get("name")) if x)
+    fnames = raw["rep_docs"].get("folders") or {}
     out = {n: {} for n in rep_names}
     docsum = {n: defaultdict(float) for n in rep_names}  # сумма документов — для сверки с таблицей по дням
     keys = [k for k, _ in GOODS_PERIODS]
@@ -234,7 +235,8 @@ def rep_goods(raw: dict, periods: dict, ok, rep_of, rep_names: list[str]) -> dic
             for p in d.get("positions", []):
                 row = out[rp].setdefault(p["id"], {
                     "code": p.get("code") or "", "name": p.get("name") or "",
-                    "folder": "Услуги" if p.get("type") == "service" else folders.get(p["id"], ""),
+                    "folder": "Услуги" if p.get("type") == "service" else
+                              folders.get(p["id"]) or fnames.get(p.get("folder_id"), ""),
                     **{k: [0.0, 0.0] for k in keys}})
                 qty = p.get("quantity") or 0
                 amount = qty * (p.get("price") or 0) / 100 * (1 - (p.get("discount") or 0) / 100) * rate

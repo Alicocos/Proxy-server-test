@@ -187,9 +187,13 @@ def fetch_rep_docs(ms: MoySklad, today: datetime) -> dict:
             "rate": (d.get("rate") or {}).get("value") or 1, "applicable": d.get("applicable"),
             "positions": [{"id": _id(p.get("assortment")), "type": (p.get("assortment") or {}).get("meta", {}).get("type"),
                            "name": (p.get("assortment") or {}).get("name", ""), "code": (p.get("assortment") or {}).get("code", ""),
+                           "folder_id": _id((p.get("assortment") or {}).get("productFolder")),
                            "quantity": p.get("quantity") or 0, "price": p.get("price") or 0, "discount": p.get("discount") or 0}
                           for p in (d.get("positions") or {}).get("rows", []) if _id(p.get("assortment"))]}
             for d in _docs_with_positions(ms, kind, since)]
+    # группы товаров — на случай товаров, которых сейчас нет в остатках
+    out["folders"] = {f["id"]: "/".join(x for x in (f.get("pathName"), f.get("name")) if x)
+                      for f in ms.rows("entity/productfolder")}
     return out
 
 
