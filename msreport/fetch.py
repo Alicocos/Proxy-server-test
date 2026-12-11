@@ -153,6 +153,9 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
                "applicable": d.get("applicable")}
               for k in ("paymentin", "cashin") for d in ms.rows(f"entity/{k}", {"filter": f"moment>={s0}"})]
 
+    log("Продажи по товарам торговых представителей…")
+    rep_docs = fetch_rep_docs(ms, today)
+
     log("Пик продаж по месяцам…")
     from pathlib import Path
     from .peaks import base_monthly
@@ -164,11 +167,30 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
         monthly = None
 
     return {
-        "monthly": monthly, "last_sale": last_sale, "pay_in": pay_in, "sales_docs": sales_docs, "orders": orders, "stores": stores, "counterparties": counterparties, "balances": balances, "stock_all": stock_all,
+        "rep_docs": rep_docs, "monthly": monthly, "last_sale": last_sale, "pay_in": pay_in, "sales_docs": sales_docs, "orders": orders, "stores": stores, "counterparties": counterparties, "balances": balances, "stock_all": stock_all,
         "stock_bystore": stock_bystore, "sales30": sales30, "sales90": sales90, "sales90_by_store": by_store,
         "bazaar30": baz30, "bazaar90": baz90, "bazaar_in90": bazaar_in, "bazaar_ids": sorted(bazaar_ids),
         "sales_source": source, "supplies": supplies, "payments": payments,
     }
+
+
+def fetch_rep_docs(ms: MoySklad, today: datetime) -> dict:
+    """Отгрузки и возвраты с позициями — с 1-го числа прошлого месяца (или за 7 дней, если раньше): для листов
+    «Товары <представитель>». Хранится только нужное: дата, покупатель, сумма, позиции."""
+    day0 = today.replace(hour=0, minute=0, second=0, microsecond=0)
+    prev = (day0.replace(day=1) - timedelta(days=1)).replace(day=1)
+    since = min(prev, day0 - timedelta(days=6)).strftime(FMT)
+    out = {}
+    for kind in ("demand", "retaildemand", "salesreturn", "retailsalesreturn"):
+        out[kind] = [{
+            "moment": d["moment"], "sum": d.get("sum") or 0, "agent_id": _id(d.get("agent")),
+            "rate": (d.get("rate") or {}).get("value") or 1, "applicable": d.get("applicable"),
+            "positions": [{"id": _id(p.get("assortment")), "type": (p.get("assortment") or {}).get("meta", {}).get("type"),
+                           "name": (p.get("assortment") or {}).get("name", ""), "code": (p.get("assortment") or {}).get("code", ""),
+                           "quantity": p.get("quantity") or 0, "price": p.get("price") or 0, "discount": p.get("discount") or 0}
+                          for p in (d.get("positions") or {}).get("rows", []) if _id(p.get("assortment"))]}
+            for d in _docs_with_positions(ms, kind, since)]
+    return out
 
 
 def rows_by_month(ms: MoySklad, kind: str, since: datetime, until: datetime, params: dict | None = None) -> list[dict]:

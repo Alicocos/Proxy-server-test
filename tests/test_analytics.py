@@ -328,6 +328,43 @@ def test_daily_by_rep(tmp_path):
     assert any("Продажи по дням" in x for x in texts) and "10.11 вт" in texts
 
 
+def test_rep_goods(tmp_path):
+    from msreport import sales
+    F = "f" * 8 + "-ffff-ffff-ffff-" + "f" * 12
+    P1, P2, SV = ("a" * 8 + "-aaaa-aaaa-aaaa-" + c * 12 for c in "123")
+    pos = lambda i, q, pr, t="product": {"id": i, "type": t, "name": i[-3:], "code": "c" + i[-1], "quantity": q,  # noqa: E731
+                                         "price": pr, "discount": 0}
+    doc = lambda m, a, s, *ps: {"moment": m, "sum": s, "agent_id": a, "positions": list(ps)}  # noqa: E731
+    r = {"counterparties": [{"id": S1, "name": "Клиент", "tags": ["клиенты", "сержан клиент"]},
+                            {"id": F, "name": "Фараби роз.клиенты", "tags": ["клиенты"]},
+                            {"id": S2, "name": "Сотрудник", "tags": ["сотрудники"]}],
+         "stock_all": [{"meta": {"href": f"{H}/product/{P1}"}, "folder": {"pathName": "Панели", "name": "Шпон"}}],
+         "sales_docs": {"demand": [{"moment": "2026-11-12 09:00:00.000", "sum": 100000, "agent": {"meta": {"href": f"{H}/counterparty/{S1}"}}}]},
+         "rep_docs": {
+             "demand": [doc("2026-11-12 09:00:00.000", S1, 100000, pos(P1, 3, 30000), pos(SV, 1, 10000, "service")),
+                        doc("2026-11-03 09:00:00.000", S1, 50000, pos(P2, 5, 10000)),
+                        doc("2026-10-05 09:00:00.000", S1, 40000, pos(P1, 4, 10000)),   # прошлый месяц за те же дни
+                        doc("2026-10-20 09:00:00.000", S1, 99900, pos(P1, 9, 11100)),   # позже 12-го — не входит
+                        doc("2026-11-12 09:00:00.000", S2, 77700, pos(P1, 7, 11100)),   # не клиент
+                        doc("2026-11-11 09:00:00.000", F, 20000, pos(P2, 2, 10000))],
+             "salesreturn": [doc("2026-11-12 10:00:00.000", S1, 10000, pos(P2, 1, 10000))]}}
+    rep = sales.build_sales(r, CFG, TODAY)
+    g = rep["rep_goods"]
+    assert set(g) == {"Сержан", "Фараби"}
+    rows = {x["name"]: x for x in g["Сержан"]["rows"]}
+    assert rows[P1[-3:]]["today"] == [3, 900] and rows[P1[-3:]]["mtd"] == [3, 900] and rows[P1[-3:]]["prev_mtd"] == [4, 400]
+    assert rows[P1[-3:]]["folder"] == "Панели/Шпон" and rows[SV[-3:]]["folder"] == "Услуги"
+    assert rows[P2[-3:]]["mtd"] == [4, 400] and rows[P2[-3:]]["today"] == [-1, -100]
+    assert g["Сержан"]["rows"][0]["name"] == P1[-3:]  # сортировка по сумме с начала месяца
+    assert g["Сержан"]["docsum"]["mtd"] == 1400 == sum(x["mtd"][1] for x in g["Сержан"]["rows"])
+    from openpyxl import load_workbook
+    wb = load_workbook(sales.write_sales(rep, tmp_path / "s.xlsx"))
+    ws = wb["Товары Сержан"]
+    assert "Товары Фараби" in wb.sheetnames and ws.freeze_panes == "D5" and ws.auto_filter.ref.startswith("A4:")
+    assert ws["B4"].value == "Итого" and ws["J4"].value.startswith("=SUBTOTAL(9,J5:")
+    assert "rep_goods" in sales.build_sales({k: v for k, v in r.items() if k != "rep_docs"}, CFG, TODAY)
+    assert sales.build_sales({k: v for k, v in r.items() if k != "rep_docs"}, CFG, TODAY)["rep_goods"] is None
+
 def test_gd_sheet(tmp_path):
     from msreport import gd, sales
     ag = lambda i: {"agent": {"meta": {"href": f"{H}/counterparty/{i}"}}}  # noqa: E731

@@ -188,9 +188,95 @@ def build_sales(raw: dict, cfg: dict, today: datetime) -> dict:
         }
     shown = [g for g in names if g != OTHER or G[g]["clients"]]
     rep_shown = [r for r in rep_names if any(daily[d][r] for d in days)]
-    return {"daily": daily, "daily_n": daily_n, "days": days, "reps": rep_shown if reps else [],
+    goods = None
+    if reps and raw.get("rep_docs") is not None:
+        ok = lambda aid: aid not in skip and group(aid) != OTHER  # noqa: E731  тот же отбор, что у таблицы по дням
+        goods = rep_goods(raw, periods, ok, rep_of, [r["name"] for r in reps])
+    return {"rep_goods": goods, "daily": daily, "daily_n": daily_n, "days": days, "reps": rep_shown if reps else [],
             "today": today, "months": months, "full": full, "cur": cur, "groups": shown, "G": G, "clients": clients,
             "total": sum(G[g]["total"] for g in names), "period_keys": list(periods)}
+
+
+GOODS_PERIODS = (("today", "Сегодня"), ("d7", "7 дней"), ("mtd", "С начала месяца"),
+                 ("prev_mtd", "Прошлый месяц за те же дни"))
+
+
+def rep_goods(raw: dict, periods: dict, ok, rep_of, rep_names: list[str]) -> dict:
+    """Потоварные продажи каждого торгового представителя: штуки и сумма (отгрузки минус возвраты, по ценам
+    отгрузки) за сегодня, 7 дней, месяц с начала и прошлый месяц за те же дни. Представитель — тот же rep_of,
+    что и в таблице «Продажи по дням», поэтому итог листа сходится с ней."""
+    folders = {}
+    for r in raw.get("stock_all", []):
+        m = UUID.search(r.get("meta", {}).get("href", ""))
+        if m:
+            f = r.get("folder") or {}
+            folders[m.group(0)] = "/".join(x for x in (f.get("pathName"), f.get("name")) if x)
+    out = {n: {} for n in rep_names}
+    docsum = {n: defaultdict(float) for n in rep_names}  # сумма документов — для сверки с таблицей по дням
+    keys = [k for k, _ in GOODS_PERIODS]
+    for kind, sign in (("demand", 1), ("retaildemand", 1), ("salesreturn", -1), ("retailsalesreturn", -1)):
+        for d in raw["rep_docs"].get(kind, []):
+            if d.get("applicable") is False:
+                continue
+            aid = d.get("agent_id")
+            if not aid or not ok(aid):
+                continue
+            rp = rep_of(aid)
+            if rp not in out:
+                continue
+            when = datetime.strptime(d["moment"][:19], "%Y-%m-%d %H:%M:%S")
+            hit = [k for k in keys if periods[k][0] <= when < periods[k][1] + timedelta(days=1)]
+            if not hit:
+                continue
+            for k in hit:
+                docsum[rp][k] += sign * (d.get("sum") or 0) / 100
+            rate = d.get("rate") or 1
+            for p in d.get("positions", []):
+                row = out[rp].setdefault(p["id"], {
+                    "code": p.get("code") or "", "name": p.get("name") or "",
+                    "folder": "Услуги" if p.get("type") == "service" else folders.get(p["id"], ""),
+                    **{k: [0.0, 0.0] for k in keys}})
+                qty = p.get("quantity") or 0
+                amount = qty * (p.get("price") or 0) / 100 * (1 - (p.get("discount") or 0) / 100) * rate
+                for k in hit:
+                    row[k][0] += sign * qty
+                    row[k][1] += sign * amount
+    res = {}
+    for n in rep_names:
+        rows = sorted(out[n].values(), key=lambda r: (-r["mtd"][1], -r["prev_mtd"][1], r["name"]))
+        if rows:
+            res[n] = {"rows": rows, "docsum": dict(docsum[n])}
+    return res
+
+
+def write_rep_goods(wb, rep: dict) -> None:
+    """Листы «Товары <представитель>»: строка — товар, сверху «Итого», шапка закреплена, фильтр на колонках."""
+    for name, data in (rep.get("rep_goods") or {}).items():
+        ws = wb.create_sheet(f"Товары {name}"[:31])
+        ws["A1"] = (f"{name}: продажи по товарам на {rep['today']:%d.%m.%Y %H:%M}. Отгрузки минус возвраты покупателей, "
+                    "по ценам отгрузки, тенге. Клиент закреплён за представителем так же, как в таблице «Продажи по дням».")
+        ws["A1"].font = BOLD
+        titles = ["Код", "Товар", "Группа товара"]
+        for _, t in GOODS_PERIODS:
+            titles += [f"{t}, шт", f"{t}, сумма"]
+        _head(ws, titles, [12, 48, 30] + [11, 14] * len(GOODS_PERIODS), 3)
+        r = 4
+        ws.cell(row=r, column=2, value="Итого").font = BOLD
+        last = 4 + len(data["rows"])
+        for j in range(4, 4 + 2 * len(GOODS_PERIODS)):
+            col = get_column_letter(j)
+            c = ws.cell(row=r, column=j, value=f"=SUBTOTAL(9,{col}5:{col}{last})")
+            c.font, c.number_format = BOLD, M
+        for r, row in enumerate(data["rows"], 5):
+            ws.cell(row=r, column=1, value=row["code"])
+            ws.cell(row=r, column=2, value=row["name"])
+            ws.cell(row=r, column=3, value=row["folder"])
+            for i, (k, _) in enumerate(GOODS_PERIODS):
+                q, s = row[k]
+                ws.cell(row=r, column=4 + 2 * i, value=round(q, 3) or None).number_format = "#,##0.##"
+                ws.cell(row=r, column=5 + 2 * i, value=round(s, 2) or None).number_format = M
+        ws.freeze_panes = "D5"
+        ws.auto_filter.ref = f"A4:{get_column_letter(3 + 2 * len(GOODS_PERIODS))}{last}"
 
 
 BUCKETS = ["0–30 дней", "31–60 дней", "61–90 дней", "старше 90 дней"]
@@ -605,6 +691,7 @@ def write_sales(rep: dict, path: Path, yoy: dict | None = None, gd: dict | None 
             w.cell(row=r, column=x + 2, value=c["last"]).number_format = "DD.MM.YYYY"
             w.cell(row=r, column=x + 3, value=(today - c["last"]).days if c["last"] else None)
 
+    write_rep_goods(wb, rep)
     if yoy:
         write_yoy(wb, yoy)
     if gd:
@@ -625,6 +712,7 @@ def write_sales(rep: dict, path: Path, yoy: dict | None = None, gd: dict | None 
         ("Итого 12 мес", "12 полных месяцев до текущего; текущий месяц показан отдельной колонкой и в итог не входит."),
         ("Активные клиенты", "Сколько разных клиентов купили в месяце хотя бы раз."),
         ("Средний чек", "Отгрузки ÷ число документов отгрузки."),
+        ("Товары <представитель>", "Что продал каждый торговый представитель: штуки и сумма по товарам за сегодня, 7 дней, с начала месяца и за те же дни прошлого месяца. Отгрузки минус возвраты, по ценам отгрузки. Клиент закреплён за представителем так же, как в таблице «Продажи по дням» на «Сводке», итог сверху совпадает с ней. «Итого» считается по видимым строкам, то есть учитывает фильтр."),
         ("Листы по группам", "Каждый клиент по месяцам, сортировка по сумме за 12 месяцев; справа — число отгрузок, месяцев с покупками, последняя отгрузка и дней без покупок."),
     ], 1):
         h.cell(row=r, column=1, value=a).font = BOLD
