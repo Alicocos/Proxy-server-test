@@ -29,6 +29,8 @@ def load(path: str | None, today: datetime, max_age_hours: float = 26) -> tuple[
     if age > max_age_hours:
         return None, f"Снимок Строи сити устарел (от {at:%d.%m.%Y %H:%M}): закуп и заморозка посчитаны только по базе."
     snap["by_key"] = {tuple(r["k"]): r for r in items}
+    # продажи клиентам Строи сити по закрытым месяцам (для колонки «Пик продаж за месяц»); в старых снимках их нет
+    snap["monthly_by_key"] = {m: {(g, k): q for g, k, q in rows} for m, rows in (snap.get("monthly") or {}).items()} or None
     return snap, f"Учтён Строи сити ({snap.get('org', '')}) на {at:%d.%m.%Y %H:%M}: спрос = клиенты базы + клиенты Строи сити, остаток = база + Строи сити."
 
 

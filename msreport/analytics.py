@@ -168,6 +168,8 @@ def build_products(raw: dict, cfg: dict, ordered: dict | None = None) -> list[di
     # Строи сити: его продажи клиентам — тоже спрос на товар базы, его остаток — тоже наш запас
     from .stroycity import assign
     sc = assign(items, s90, raw["sc"]) if raw.get("sc") else {}
+    from .peaks import peak
+    sc_months = (raw.get("sc") or {}).get("monthly_by_key")
     out = []
     for pid, it in items.items():
         q30b = max(s30.get(pid, {}).get("qty", 0), 0)
@@ -204,6 +206,7 @@ def build_products(raw: dict, cfg: dict, ordered: dict | None = None) -> list[di
             "q30": q30, "q90": q90, "daily": daily, "daily_base": daily_base, "q90_base": q90b,
             "sc_stock": sc_st, "sc_q30": sc30, "sc_q90": sc90, "sc_names": ", ".join(dict.fromkeys(x.get("names", []))) if x else "",
             "total_stock": total,
+            "peak": peak(raw.get("monthly"), pid, sc_months, tuple(x["k"]) if x.get("k") else None),
             "baz30": b30.get(pid, {}).get("qty", 0), "baz90": b90.get(pid, {}).get("qty", 0),
             "baz_sum90": b90.get(pid, {}).get("rev", 0.0),
             "baz_share": (lambda b: b / (q90 + b) if q90 + b > 0 else None)(max(b90.get(pid, {}).get("qty", 0), 0)),  # доля базара в отгрузках товара

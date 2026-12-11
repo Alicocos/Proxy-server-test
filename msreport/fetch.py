@@ -153,8 +153,18 @@ def fetch_all(ms: MoySklad, cfg: dict, today: datetime, log=print) -> dict:
                "applicable": d.get("applicable")}
               for k in ("paymentin", "cashin") for d in ms.rows(f"entity/{k}", {"filter": f"moment>={s0}"})]
 
+    log("Пик продаж по месяцам…")
+    from pathlib import Path
+    from .peaks import base_monthly
+    cache = Path(__file__).resolve().parents[1] / cfg["files"]["reports_dir"] / ".cache" / "peaks_base.json"
+    try:
+        monthly = base_monthly(ms, client_ids, today, cache, log)
+    except ApiError as e:  # пик — справочная колонка, без него отчёт всё равно нужен
+        log(f"  пик продаж не посчитан: {e}")
+        monthly = None
+
     return {
-        "last_sale": last_sale, "pay_in": pay_in, "sales_docs": sales_docs, "orders": orders, "stores": stores, "counterparties": counterparties, "balances": balances, "stock_all": stock_all,
+        "monthly": monthly, "last_sale": last_sale, "pay_in": pay_in, "sales_docs": sales_docs, "orders": orders, "stores": stores, "counterparties": counterparties, "balances": balances, "stock_all": stock_all,
         "stock_bystore": stock_bystore, "sales30": sales30, "sales90": sales90, "sales90_by_store": by_store,
         "bazaar30": baz30, "bazaar90": baz90, "bazaar_in90": bazaar_in, "bazaar_ids": sorted(bazaar_ids),
         "sales_source": source, "supplies": supplies, "payments": payments,
